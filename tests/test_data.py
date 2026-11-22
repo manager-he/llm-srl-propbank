@@ -17,3 +17,9 @@ def test_fetch_frame_dataset(dataM, path):
     for data in dataset:
         for srl in data["srl"]:
             dataM.get_roleset_text(srl["sense"])
+
+
+@pytest.mark.parametrize("path", raw_data_name.values())
+def test_aggregate_dataset(dataM, path):
+    dataset = dataM.build_dataset(DATADIR + "/" + path)
+    dataM.aggregate_dataset(dataset, path)

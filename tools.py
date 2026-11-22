@@ -3,6 +3,7 @@ from conllu import parse
 
 import os
 import xml.etree.ElementTree as ET
+from typing import List
 
 class DataManager:
     def __init__(self) -> None:
@@ -29,11 +30,7 @@ class DataManager:
         for block in raw_blocks:
             # Let `conllu` handle comments, MWT filtering, and standard 10 UD fields
             sent = parse(block)[0]
-            token_lines = [
-                line.split("\t")
-                for line in block.splitlines()
-                if line and not line.startswith("#") and line.split("\t")[0].isdigit()
-            ]
+            token_lines = [line.split("\t") for line in block.splitlines() if line.split("\t")[0].isdigit()]
 
             # Pair each predicate with its arg column (11 + p_idx) before filtering so columns stay aligned
             pred_rows = [
@@ -71,3 +68,54 @@ class DataManager:
         for role in roleset.findall("./roles/role"):
             lines.append(f"  - ARG{role.attrib.get('n')}: {role.attrib.get('descr')}")
         return "\n".join(lines)
+
+    @staticmethod
+    def _subtree(root, children):
+        nodes = [root]
+        for node in nodes:
+            nodes.extend(children.get(node, []))
+        return nodes
+
+    def _preprocess(self, id, data) -> dict:
+        """Convert a single target ({"ud": sentence, "srl": predicate}) into a benchmark record"""
+        words = [tok for tok in data["ud"] if isinstance(tok["id"], int)]
+        forms = {tok["id"]: tok["form"] for tok in words}
+        children = {}
+        for tok in words:
+            children.setdefault(tok["head"], []).append(tok["id"])
+
+        gold_argument = []
+        for word, label in zip(words, data["srl"]["labels"]):
+            if label not in ("_", "V"):
+                # UP tags only the head word, so the span is the head plus all its dependents
+                span = sorted(self._subtree(word["id"], children))
+                gold_argument.append({"role": label, "span": " ".join(forms[i] for i in span)})
+
+        pred = words[data["srl"]["token_index"]]
+        verb_marked_sentence = " ".join(
+            f"[[{tok['form']}]]" if tok["id"] == pred["id"] else tok["form"] for tok in words
+        )
+
+        return {
+            "id": id,
+            "metadata": {
+                "sent_id": data["ud"].metadata.get("sent_id"),
+                "raw_sentence": " ".join(forms.values()),
+                "sense": data["srl"]["sense"],
+                "predicate": pred["form"],
+                "lemma": pred["lemma"],
+                "upos": pred["upos"],
+            },
+            "verb_marked_sentence": verb_marked_sentence,
+            "frame": self.get_roleset_text(data["srl"]["sense"]),
+            "gold_argument": gold_argument,
+        }
+
+    def aggregate_dataset(self, dataset, mark) -> List:
+        """mark: train, test, dev"""
+        targets = [
+            {"ud": data["ud"], "srl": srl}
+            for data in dataset
+            for srl in data["srl"]
+        ]
+        return [self._preprocess(mark + str(id), target) for id, target in enumerate(targets)]
