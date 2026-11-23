@@ -3,3 +3,4 @@ propbank-frames/
 .venv/
 __pycache__
 .github/
+.env

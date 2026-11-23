@@ -85,11 +85,13 @@ class DataManager:
             children.setdefault(tok["head"], []).append(tok["id"])
 
         gold_argument = []
+        gold_core_argument = []
         for word, label in zip(words, data["srl"]["labels"]):
             if label not in ("_", "V"):
                 # UP tags only the head word, so the span is the head plus all its dependents
                 span = sorted(self._subtree(word["id"], children))
                 gold_argument.append({"role": label, "span": " ".join(forms[i] for i in span)})
+                gold_core_argument.append({"role": label, "span": word["form"]})
 
         pred = words[data["srl"]["token_index"]]
         verb_marked_sentence = " ".join(
@@ -109,6 +111,7 @@ class DataManager:
             "verb_marked_sentence": verb_marked_sentence,
             "frame": self.get_roleset_text(data["srl"]["sense"]),
             "gold_argument": gold_argument,
+            "gold_core_argument": gold_core_argument,
         }
 
     def aggregate_dataset(self, dataset, mark) -> List:
@@ -119,3 +122,53 @@ class DataManager:
             for srl in data["srl"]
         ]
         return [self._preprocess(mark + str(id), target) for id, target in enumerate(targets)]
+
+
+class Evaluator:
+    def __init__(self) -> None:
+        pass
+
+    @staticmethod
+    def _f1(predict: list, gold: list, is_match) -> float:
+        matched_gold = {}
+
+        def find_match(pred_index, visited_gold):
+            for gold_index, gold_item in enumerate(gold):
+                if gold_index in visited_gold or not is_match(predict[pred_index], gold_item):
+                    continue
+                visited_gold.add(gold_index)
+                if gold_index not in matched_gold or find_match(matched_gold[gold_index], visited_gold):
+                    matched_gold[gold_index] = pred_index
+                    return True
+            return False
+
+        true_positives = sum(
+            find_match(pred_index, set()) for pred_index in range(len(predict))
+        )
+        total = len(predict) + len(gold)
+        return 2 * true_positives / total if total else 0.0
+
+    def strict_F1(self, predict: list, gold: list):
+        return self._f1(
+            predict,
+            gold,
+            lambda predicted, expected: (
+                predicted["role"] == expected["role"]
+                and predicted["span"] == expected["span"]
+            ),
+        )
+
+    def relaxed_F1(self, predict: list, gold: list):
+        def contains_head(predicted, expected):
+            return (
+                predicted["role"] == expected["role"]
+                and expected["span"] in predicted["span"].split()
+            )
+
+        return self._f1(predict, gold, contains_head)
+
+    def eval(self, predict: list, gold: dict):
+        return {
+            "strict F1": self.strict_F1(predict, gold["gold_argument"]),
+            "relaxed F1": self.relaxed_F1(predict, gold["gold_core_argument"]),
+        }
