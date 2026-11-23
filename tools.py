@@ -168,6 +168,7 @@ class Evaluator:
         return self._f1(predict, gold, contains_head)
 
     def eval(self, predict: list, gold: dict):
+        # Online Version of Evaluator is different
         return {
             "strict F1": self.strict_F1(predict, gold["gold_argument"]),
             "relaxed F1": self.relaxed_F1(predict, gold["gold_core_argument"]),
