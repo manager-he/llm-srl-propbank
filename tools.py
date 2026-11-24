@@ -1,5 +1,7 @@
 from config import DATADIR, FRAMEDIR
 from conllu import parse
+from phoenix.client import Client
+from phoenix.client.types import PromptVersion
 
 import os
 import xml.etree.ElementTree as ET
@@ -173,3 +175,96 @@ class Evaluator:
             "strict F1": self.strict_F1(predict, gold["gold_argument"]),
             "relaxed F1": self.relaxed_F1(predict, gold["gold_core_argument"]),
         }
+
+
+class PromptBase:
+    def __init__(self):
+        # prompt should use {{variable_name}} for placeholders
+        self.prompt_name = "prompt base"
+        self.sys_prompt_template = None
+        self.user_prompt_template = None
+
+    def show(self):
+        print(f"Prompt Name: {self.prompt_name}")
+        print(f"System Prompt Template: {self.sys_prompt_template}")
+        print(f"User Prompt Template: {self.user_prompt_template}")
+
+    def fill(self, prompt, **kwargs):
+        return prompt.format().format(**kwargs) if prompt else None
+
+    def get_messages(self, **kwargs):
+        sys_prompt = self.fill(self.sys_prompt_template, **kwargs)
+        user_prompt = self.fill(self.user_prompt_template, **kwargs)
+        messages = []
+        if sys_prompt:
+            messages.append({"role": "system", "content": sys_prompt})
+        if user_prompt:
+            messages.append({"role": "user", "content": user_prompt})
+        return messages
+
+    def upload_prompt(self, client: Client):
+        raw_messages = ([{"role": "system", "content": self.sys_prompt_template}] if self.sys_prompt_template else []) + ([{"role": "user", "content": self.user_prompt_template}] if self.user_prompt_template else [])
+        
+        prompt = client.prompts.create(
+                name=self.prompt_name,
+                version=PromptVersion(
+                    raw_messages,
+                    model_name="gpt-5-nano",
+                )
+            )
+        print(f"Uploaded prompt: {self.prompt_name}")
+        return prompt
+
+    def get_prompt_from_client(self, client: Client):
+        # how to use: openai.chat.completion(**prompt.format(variables=input))
+        return client.prompts.get(prompt_identifier=self.prompt_name)
+
+
+SYSTEM_PROMPT = """You are a semantic role labeling system using PropBank roles.
+The target predicate in the sentence is marked as [[verb]].
+Find its arguments and label each with a PropBank role (ARG0-ARG5, ARGM-*, R-*, C-*).
+Copy each span exactly from the sentence. Do not include the predicate.
+Return JSON with one key "arguments": a list of objects with "role" and "span"."""
+
+def format_examples(datapoints):
+    """Turn dataset records into few-shot example text."""
+    return "\n\n".join(
+        f"Example Sentence: {d['verb_marked_sentence']}\n Example Arguments: "
+        + "; ".join(f"{a['role']} = {a['span']}" for a in d["gold_argument"])
+        for d in datapoints
+    )
+
+
+class ZeroShotPrompt(PromptBase):
+    def __init__(self):
+        super().__init__()
+        self.prompt_name = "srl-zero-shot"
+        self.sys_prompt_template = SYSTEM_PROMPT
+        self.user_prompt_template = """Sentence: {{verb_marked_sentence}}"""
+
+
+class RandomFewShotPrompt(PromptBase):
+    def __init__(self, examples):
+        super().__init__()
+        self.prompt_name = "srl-random-few-shot"
+        self.sys_prompt_template = SYSTEM_PROMPT
+        self.user_prompt_template = """Examples:
+
+<EXAMPLES>
+
+Sentence: {{verb_marked_sentence}}""".replace("<EXAMPLES>", format_examples(examples))
+
+
+class FrameAwareFewShotPrompt(PromptBase):
+    def __init__(self, examples):
+        super().__init__()
+        self.prompt_name = "srl-frame-aware-few-shot"
+        self.sys_prompt_template = SYSTEM_PROMPT
+        self.user_prompt_template = """Examples:
+
+<EXAMPLES>
+
+Sentence: {{verb_marked_sentence}}
+{{frame}}""".replace("<EXAMPLES>", format_examples(examples))
+
+
