@@ -1,5 +1,7 @@
 # LLM Semantic Role Labeling on Universal PropBank
 
+![Micro F1 by prompt](results/overall_f1.png)
+
 How well can a small LLM do PropBank **semantic role labeling (SRL)** from a prompt alone, and do labelled examples or the verb's PropBank frame help?
 
 Given a sentence with a marked predicate, the model must return every argument span and its PropBank role:
@@ -25,7 +27,7 @@ Micro-averaged over arguments; n = 100 propositions, one run per prompt. The sam
 
 ## Figures
 
-![Micro F1 by prompt](results/overall_f1.png)
+<!-- ![Micro F1 by prompt](results/overall_f1.png) -->
 
 Micro F1 for each prompt under four matching rules, from strict (exact role and span) to unlabeled (span only, role ignored).
 
