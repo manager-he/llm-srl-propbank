@@ -168,6 +168,32 @@ def plot_no_format_labels(df, out, top=12):
     plt.close(fig)
 
 
+def plot_prompt_iterations(runs, out):
+    """runs: DataFrame with one row per experiment run: experiment (prompt key), version (label), strict_f1.
+    One panel per prompt; each dot is one run, the bar is the mean of runs with the same prompt version."""
+    prompts = [p for p in PROMPTS if p in set(runs["experiment"])]
+    fig, axes = plt.subplots(1, len(prompts), figsize=(4.2 * len(prompts), 3.8), sharey=True, squeeze=False)
+    for ax, p in zip(axes[0], prompts):
+        label, color = PROMPTS[p]
+        sub = runs[runs.experiment == p]
+        versions = list(dict.fromkeys(sub["version"]))
+        for x, v in enumerate(versions):
+            scores = sub[sub.version == v]["strict_f1"]
+            ax.scatter([x] * len(scores), scores, s=46, color=color, edgecolor="white", linewidth=1.5, zorder=3)
+            ax.hlines(scores.mean(), x - 0.22, x + 0.22, color=TEXT, linewidth=2, zorder=2)
+            ax.text(x + 0.26, scores.mean(), f"{scores.mean():.3f}" + (f"\n({len(scores)} runs)" if len(scores) > 1 else ""),
+                    va="center", fontsize=8, color=TEXT_2)
+        ax.set_xticks(range(len(versions)), versions, fontsize=8.5)
+        ax.set_xlim(-0.5, len(versions) - 0.2)
+        ax.set_title(label, fontsize=11)
+        ax.yaxis.grid(True, color=GRID)
+        ax.set_axisbelow(True)
+    axes[0][0].set_ylabel("Strict F1 (one dot per run)")
+    fig.suptitle("Prompt iterations: run-to-run spread vs real improvement", x=0.01, ha="left", fontweight="bold")
+    fig.savefig(out)
+    plt.close(fig)
+
+
 def summary_table(df):
     rows = {PROMPTS[p][0]: corpus_summary(df[df.experiment == p].to_dict("records")) for p in _prompts(df)}
     cols = ["n", "strict_f1", "relaxed_f1", "unlabeled_f1", "token_f1", "json_valid", "invalid_role",
