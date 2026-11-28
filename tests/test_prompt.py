@@ -1,8 +1,10 @@
 import pytest
 
 from tools import (
+    NO_FORMAT_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
     FrameAwareFewShotPrompt,
+    NoFormatZeroShotPrompt,
     RandomFewShotPrompt,
     ZeroShotPrompt,
     format_examples,
@@ -29,10 +31,10 @@ SAMPLE = {
 
 def test_format_examples():
     assert format_examples(EXAMPLES) == (
-        "Sentence: The dog [[chased]] the cat .\n"
-        "Arguments: ARG0 = The dog; ARG1 = the cat\n\n"
-        "Sentence: Can we [[get]] some help ?\n"
-        "Arguments: ARGM-MOD = Can; ARG0 = we"
+        "Example Sentence: The dog [[chased]] the cat .\n"
+        "Example Arguments: ARG0 = The dog; ARG1 = the cat\n\n"
+        "Example Sentence: Can we [[get]] some help ?\n"
+        "Example Arguments: ARGM-MOD = Can; ARG0 = we"
     )
 
 
@@ -69,9 +71,17 @@ def test_frame_aware_adds_only_frame():
     assert frame_user == random_user + "\n" + SAMPLE["frame"]
 
 
+def test_no_format_zero_shot_differs_from_zero_shot_only_in_label_format():
+    system, user = NoFormatZeroShotPrompt().get_messages(**SAMPLE)
+    assert system == {"role": "system", "content": NO_FORMAT_SYSTEM_PROMPT}
+    assert user == ZeroShotPrompt().get_messages(**SAMPLE)[1]
+    assert "PropBank" not in system["content"] and "ARG" not in system["content"]
+    assert "JSON" in system["content"]  # required by response_format=json_object
+
+
 def test_prompt_names_are_unique():
-    names = {p.prompt_name for p in [ZeroShotPrompt(), RandomFewShotPrompt([]), FrameAwareFewShotPrompt([])]}
-    assert len(names) == 3
+    prompts = [ZeroShotPrompt(), NoFormatZeroShotPrompt(), RandomFewShotPrompt([]), FrameAwareFewShotPrompt([])]
+    assert len({p.prompt_name for p in prompts}) == 4
 
 
 def test_template_keeps_phoenix_placeholders():

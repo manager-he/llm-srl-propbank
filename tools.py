@@ -88,27 +88,32 @@ class DataManager:
 
         gold_argument = []
         gold_core_argument = []
+        span_lengths = []
         for word, label in zip(words, data["srl"]["labels"]):
             if label not in ("_", "V"):
                 # UP tags only the head word, so the span is the head plus all its dependents
                 span = sorted(self._subtree(word["id"], children))
                 gold_argument.append({"role": label, "span": " ".join(forms[i] for i in span)})
                 gold_core_argument.append({"role": label, "span": word["form"]})
+                span_lengths.append(len(span))
 
         pred = words[data["srl"]["token_index"]]
         verb_marked_sentence = " ".join(
             f"[[{tok['form']}]]" if tok["id"] == pred["id"] else tok["form"] for tok in words
         )
-
         return {
             "id": id,
+            # Flat slicing fields for filtering / grouping (Phoenix example metadata, pandas groupby)
             "metadata": {
+                "sample_id": id,
+                "split": data.get("split"),
                 "sent_id": data["ud"].metadata.get("sent_id"),
-                "raw_sentence": " ".join(forms.values()),
                 "sense": data["srl"]["sense"],
-                "predicate": pred["form"],
                 "lemma": pred["lemma"],
-                "upos": pred["upos"],
+                "sentence_length": len(words),
+                "num_arguments": len(gold_argument),
+                "gold_roles": sorted({arg["role"] for arg in gold_argument}),
+                "max_argument_length": max(span_lengths, default=0),
             },
             "verb_marked_sentence": verb_marked_sentence,
             "frame": self.get_roleset_text(data["srl"]["sense"]),
@@ -119,62 +124,11 @@ class DataManager:
     def aggregate_dataset(self, dataset, mark) -> List:
         """mark: train, test, dev"""
         targets = [
-            {"ud": data["ud"], "srl": srl}
+            {"ud": data["ud"], "srl": srl, "split": mark}
             for data in dataset
             for srl in data["srl"]
         ]
         return [self._preprocess(mark + str(id), target) for id, target in enumerate(targets)]
-
-
-class Evaluator:
-    def __init__(self) -> None:
-        pass
-
-    @staticmethod
-    def _f1(predict: list, gold: list, is_match) -> float:
-        matched_gold = {}
-
-        def find_match(pred_index, visited_gold):
-            for gold_index, gold_item in enumerate(gold):
-                if gold_index in visited_gold or not is_match(predict[pred_index], gold_item):
-                    continue
-                visited_gold.add(gold_index)
-                if gold_index not in matched_gold or find_match(matched_gold[gold_index], visited_gold):
-                    matched_gold[gold_index] = pred_index
-                    return True
-            return False
-
-        true_positives = sum(
-            find_match(pred_index, set()) for pred_index in range(len(predict))
-        )
-        total = len(predict) + len(gold)
-        return 2 * true_positives / total if total else 0.0
-
-    def strict_F1(self, predict: list, gold: list):
-        return self._f1(
-            predict,
-            gold,
-            lambda predicted, expected: (
-                predicted["role"] == expected["role"]
-                and predicted["span"] == expected["span"]
-            ),
-        )
-
-    def relaxed_F1(self, predict: list, gold: list):
-        def contains_head(predicted, expected):
-            return (
-                predicted["role"] == expected["role"]
-                and expected["span"] in predicted["span"].split()
-            )
-
-        return self._f1(predict, gold, contains_head)
-
-    def eval(self, predict: list, gold: dict):
-        # Online Version of Evaluator is different
-        return {
-            "strict F1": self.strict_F1(predict, gold["gold_argument"]),
-            "relaxed F1": self.relaxed_F1(predict, gold["gold_core_argument"]),
-        }
 
 
 class PromptBase:
@@ -226,10 +180,17 @@ Find its arguments and label each with a PropBank role (ARG0-ARG5, ARGM-*, R-*, 
 Copy each span exactly from the sentence. Do not include the predicate.
 Return JSON with one key "arguments": a list of objects with "role" and "span"."""
 
+# Same as SYSTEM_PROMPT minus every mention of PropBank and its label set, to see what roles the LLM picks on its own
+NO_FORMAT_SYSTEM_PROMPT = """You are a semantic role labeling system.
+The target predicate in the sentence is marked as [[verb]].
+Find its arguments and label each with a semantic role.
+Copy each span exactly from the sentence. Do not include the predicate.
+Return JSON with one key "arguments": a list of objects with "role" and "span"."""
+
 def format_examples(datapoints):
     """Turn dataset records into few-shot example text."""
     return "\n\n".join(
-        f"Example Sentence: {d['verb_marked_sentence']}\n Example Arguments: "
+        f"Example Sentence: {d['verb_marked_sentence']}\nExample Arguments: "
         + "; ".join(f"{a['role']} = {a['span']}" for a in d["gold_argument"])
         for d in datapoints
     )
@@ -240,6 +201,15 @@ class ZeroShotPrompt(PromptBase):
         super().__init__()
         self.prompt_name = "srl-zero-shot"
         self.sys_prompt_template = SYSTEM_PROMPT
+        self.user_prompt_template = """Sentence: {{verb_marked_sentence}}"""
+
+
+class NoFormatZeroShotPrompt(PromptBase):
+    """Zero-shot without frame, examples, or any PropBank label format."""
+    def __init__(self):
+        super().__init__()
+        self.prompt_name = "srl-zero-shot-no-format"
+        self.sys_prompt_template = NO_FORMAT_SYSTEM_PROMPT
         self.user_prompt_template = """Sentence: {{verb_marked_sentence}}"""
 
 
