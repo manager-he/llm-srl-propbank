@@ -1,0 +1,5 @@
+,n,strict_f1,relaxed_f1,unlabeled_f1,token_f1,json_valid,invalid_role,hallucinated_span,span_len_ratio,perfect_proposition
+Zero-shot,100.0,0.609,0.659,0.746,0.707,1.0,0.045,0.01,0.952,0.29
+"Zero-shot, no format",100.0,0.115,0.133,0.722,0.127,1.0,0.793,0.015,1.129,0.05
+Random few-shot,100.0,0.644,0.708,0.778,0.709,1.0,0.053,0.018,0.974,0.33
+Frame-aware few-shot,100.0,0.573,0.662,0.641,0.663,0.99,0.009,0.034,0.936,0.21

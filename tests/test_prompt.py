@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from tools import (
@@ -8,6 +10,7 @@ from tools import (
     RandomFewShotPrompt,
     ZeroShotPrompt,
     format_examples,
+    json_format_exmaples,
 )
 
 EXAMPLES = [
@@ -51,7 +54,7 @@ def test_messages_are_filled(prompt):
     assert system == {"role": "system", "content": SYSTEM_PROMPT}
     assert user["role"] == "user"
     assert SAMPLE["verb_marked_sentence"] in user["content"]
-    assert "{" not in user["content"] and "<EXAMPLES>" not in user["content"]
+    assert "{{" not in user["content"] and "<EXAMPLES>" not in user["content"]  # JSON braces in examples are fine
 
 
 def test_zero_shot_has_no_examples_or_frame():
@@ -61,14 +64,14 @@ def test_zero_shot_has_no_examples_or_frame():
 
 def test_random_few_shot_has_examples_but_no_frame():
     user = RandomFewShotPrompt(EXAMPLES).get_messages(**SAMPLE)[1]["content"]
-    assert format_examples(EXAMPLES) in user
+    assert json_format_exmaples(EXAMPLES) in user
     assert SAMPLE["frame"] not in user
 
 
 def test_frame_aware_adds_only_frame():
-    random_user = RandomFewShotPrompt(EXAMPLES).get_messages(**SAMPLE)[1]["content"]
     frame_user = FrameAwareFewShotPrompt(EXAMPLES).get_messages(**SAMPLE)[1]["content"]
-    assert frame_user == random_user + "\n" + SAMPLE["frame"]
+    assert json_format_exmaples(EXAMPLES) in frame_user
+    assert SAMPLE["frame"] in frame_user and SAMPLE["verb_marked_sentence"] in frame_user
 
 
 def test_no_format_zero_shot_differs_from_zero_shot_only_in_label_format():
@@ -93,3 +96,8 @@ def test_template_keeps_phoenix_placeholders():
 def test_missing_variable_raises():
     with pytest.raises(KeyError):
         FrameAwareFewShotPrompt(EXAMPLES).get_messages(verb_marked_sentence="x")
+
+
+def test_json_examples_use_the_required_output_shape():
+    output = json_format_exmaples(EXAMPLES[:1]).split("Example Output: ")[1]
+    assert json.loads(output) == {"arguments": EXAMPLES[0]["gold_argument"]}

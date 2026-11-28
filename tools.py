@@ -4,6 +4,8 @@ from phoenix.client import Client
 from phoenix.client.types import PromptVersion
 
 import os
+import random
+import re
 import xml.etree.ElementTree as ET
 from typing import List
 
@@ -68,7 +70,10 @@ class DataManager:
         name = roleset.attrib.get("name", "")
         lines = [f"Predicate Frame ({roleset_id} - {name}):"]
         for role in roleset.findall("./roles/role"):
-            lines.append(f"  - ARG{role.attrib.get('n')}: {role.attrib.get('descr')}")
+            n = role.attrib.get("n", "")
+            # A few frames list a modifier as n="m" with its function tag in f, e.g. rise.01 ARGM-LOC "medium"
+            label = f"ARGM-{role.attrib.get('f', '').upper()}" if n.lower() == "m" else f"ARG{n}"
+            lines.append(f"  - {label}: {role.attrib.get('descr')}")
         return "\n".join(lines)
 
     @staticmethod
@@ -121,14 +126,30 @@ class DataManager:
             "gold_core_argument": gold_core_argument,
         }
 
-    def aggregate_dataset(self, dataset, mark) -> List:
-        """mark: train, test, dev"""
+    @staticmethod
+    def _arg_contains_predicate(target) -> bool:
+        """True if an argument head is an ancestor of the predicate, so its subtree span would include the predicate."""
+        words = [tok for tok in target["ud"] if isinstance(tok["id"], int)]
+        head = {tok["id"]: tok["head"] for tok in words}
+        arg_ids = {tok["id"] for tok, label in zip(words, target["srl"]["labels"]) if label not in ("_", "V")}
+        node = words[target["srl"]["token_index"]]["id"]
+        while node := head.get(node):  # walk up to the root (head 0)
+            if node in arg_ids:
+                return True
+        return False
+
+    def aggregate_dataset(self, dataset, mark, sample_size=None, seed=0) -> List:
+        """mark: train, test, dev. Skips propositions whose gold span would contain the predicate,
+        then randomly samples `sample_size` of them (all if None). Ids keep the index in the full split."""
         targets = [
             {"ud": data["ud"], "srl": srl, "split": mark}
             for data in dataset
             for srl in data["srl"]
         ]
-        return [self._preprocess(mark + str(id), target) for id, target in enumerate(targets)]
+        targets = [(i, t) for i, t in enumerate(targets) if not self._arg_contains_predicate(t)]
+        if sample_size:
+            targets = random.Random(seed).sample(targets, min(sample_size, len(targets)))
+        return [self._preprocess(mark + str(i), t) for i, t in targets]
 
 
 class PromptBase:
@@ -144,7 +165,8 @@ class PromptBase:
         print(f"User Prompt Template: {self.user_prompt_template}")
 
     def fill(self, prompt, **kwargs):
-        return prompt.format().format(**kwargs) if prompt else None
+        # Fill only {{name}} placeholders (Phoenix mustache style), so literal JSON braces in examples survive
+        return re.sub(r"\{\{(\w+)\}\}", lambda m: str(kwargs[m.group(1)]), prompt) if prompt else None
 
     def get_messages(self, **kwargs):
         sys_prompt = self.fill(self.sys_prompt_template, **kwargs)
@@ -195,6 +217,15 @@ def format_examples(datapoints):
         for d in datapoints
     )
 
+def json_format_exmaples(datapoints):
+    """Turn dataset records into few-shot example text in JSON format."""
+    import json
+    return "\n\n".join(
+        f"Example Sentence: {d['verb_marked_sentence']}\nExample Output: "
+        + json.dumps({"arguments": d["gold_argument"]})  # same shape the model must return
+        for d in datapoints
+    )
+
 
 class ZeroShotPrompt(PromptBase):
     def __init__(self):
@@ -219,10 +250,9 @@ class RandomFewShotPrompt(PromptBase):
         self.prompt_name = "srl-random-few-shot"
         self.sys_prompt_template = SYSTEM_PROMPT
         self.user_prompt_template = """Examples:
-
 <EXAMPLES>
 
-Sentence: {{verb_marked_sentence}}""".replace("<EXAMPLES>", format_examples(examples))
+Sentence to label: {{verb_marked_sentence}}""".replace("<EXAMPLES>", json_format_exmaples(examples))
 
 
 class FrameAwareFewShotPrompt(PromptBase):
@@ -231,10 +261,12 @@ class FrameAwareFewShotPrompt(PromptBase):
         self.prompt_name = "srl-frame-aware-few-shot"
         self.sys_prompt_template = SYSTEM_PROMPT
         self.user_prompt_template = """Examples:
-
 <EXAMPLES>
 
-Sentence: {{verb_marked_sentence}}
-{{frame}}""".replace("<EXAMPLES>", format_examples(examples))
+Frame: role definitions for this predicate, not text to copy.
+Label a listed role only if the sentence expresses it; ARGM-* modifiers may be added even if not listed.
+{{frame}}
+
+Sentence to label: {{verb_marked_sentence}}""".replace("<EXAMPLES>", json_format_exmaples(examples))
 
 

@@ -4,3 +4,5 @@ propbank-frames/
 __pycache__
 .github/
 .env
+
+**.jsonl
