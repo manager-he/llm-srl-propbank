@@ -90,7 +90,7 @@ Modifiers are the weak spot (F1 0.29-0.46 vs 0.68-0.75); examples help them most
 
 # Others: Prompt iterations and experiment tracking
 
-![w:500](../results/prompt_iterations.png) ![w:500](image-1.png)
+![w:500](../results/prompt_iterations.png) ![w:500](phoenix-experiment-compare.png)
 
 <!--
 - v2: the frame-aware model filled every listed role (about 50 spurious arguments) and copied role descriptions as spans
